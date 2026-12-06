@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>サッカーボールねこ</title>
+<style>
+  :root{--paper:#fcfaf4;--ink:#2d2a33;--accent:#b86243;--muted:#746e65;}
+  html,body{margin:0;height:100%;overflow:hidden;background:#ebe7dd;}
+  body{display:grid;place-items:center;color:var(--ink);font-family:-apple-system,"Hiragino Maru Gothic ProN","Hiragino Sans",sans-serif;}
+  #game{position:relative;width:min(100%,430px,62dvh);height:100%;height:100dvh;max-height:932px;overflow:hidden;background:var(--paper);}
+  #stage{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;}
+  button{-webkit-tap-highlight-color:transparent;font:inherit;cursor:pointer;touch-action:none;}
+  button:focus-visible,#stage:focus-visible{outline:3px solid var(--accent);outline-offset:3px;}
+  #stage:focus-visible{outline-offset:-4px;}
+  [hidden]{display:none!important;}
+  header{position:absolute;top:calc(50px + env(safe-area-inset-top));left:12px;right:12px;text-align:center;pointer-events:none;}
+  h1{font-size:clamp(17px,4.8vw,20px);letter-spacing:.05em;margin:0;font-weight:600;}
+  #scoreboard{position:relative;margin-top:14px;}
+  #count{display:inline-block;font-size:clamp(34px,10.5vw,46px);font-weight:500;font-variant-numeric:tabular-nums;line-height:1.05;}
+  #unit{font-size:12px;color:var(--muted);margin-left:6px;letter-spacing:.06em;}
+  /* スコア行は「最高・次の目標」と「ことば」を並べる。狭い画面でも重ならないよう横並びにする。 */
+  #meta{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:3px;}
+  #goal{margin:0;font-size:12px;color:var(--muted);white-space:nowrap;}
+  #words{min-height:44px;margin:-12px 0;padding:0 4px;border:0;background:transparent;color:var(--muted);font-size:11px;white-space:nowrap;pointer-events:auto;}
+  @keyframes sbn-pulse{from{transform:scale(1.12);}to{transform:scale(1);}}
+  #count.pulse{animation:sbn-pulse .2s ease-out;}
+  @media(prefers-reduced-motion:reduce){#count.pulse{animation:none;}}
+  #snd,#gear{position:absolute;right:12px;top:calc(6px + env(safe-area-inset-top));z-index:3;min-width:64px;min-height:44px;padding:8px;border:0;background:transparent;color:var(--muted);font-size:12px;}
+  #gear{right:80px;}
+  #controls{position:absolute;bottom:calc(18px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;pointer-events:none;}
+  #hint{margin:0 8px 13px;font-size:12px;color:var(--muted);line-height:1.65;}
+  /* 1回成功したら説明は画面から退ける。支援技術の説明文としては残す。 */
+  #hint.away{position:absolute;width:1px;height:1px;margin:0;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
+  #action{pointer-events:auto;min-height:56px;width:61%;max-width:240px;padding:12px 20px;border:1.8px solid var(--ink);border-radius:46% 48% 44% 43% / 16% 20% 18% 20%;background:var(--paper);color:var(--ink);font-size:20px;letter-spacing:.08em;white-space:nowrap;-webkit-user-select:none;user-select:none;}
+  #action[data-pressed=true]{background:var(--ink);color:var(--paper);transform:translateY(2px);}
+  #action:disabled{opacity:.5;cursor:wait;}
+  #status{position:absolute;top:74%;left:12px;right:12px;margin:0;min-height:1.5em;line-height:1.5;text-align:center;font-size:14px;letter-spacing:.03em;color:var(--accent);pointer-events:none;}
+  #panel{position:absolute;z-index:4;left:10px;right:10px;bottom:12px;padding:16px;border:2px solid var(--ink);border-radius:12px;background:var(--paper);max-height:65%;overflow:auto;}
+  #panel h2{font-size:17px;margin:0 0 14px;}
+  #panel .row{display:grid;grid-template-columns:7em 1fr 3em;align-items:center;gap:6px;margin:12px 0;font-size:12px;}
+  #panel input{min-width:0;min-height:32px;}
+  #panel output{text-align:right;}
+  #panel .buttons{display:flex;gap:12px;margin-top:14px;}
+  #panel button{min-height:44px;flex:1;background:var(--paper);color:var(--ink);border:1px solid var(--ink);border-radius:8px;}
+  @media(max-height:620px){header{top:calc(46px + env(safe-area-inset-top));}#scoreboard{margin-top:8px;}#count{font-size:32px;}#status{top:75%;font-size:12px;}#controls{bottom:calc(12px + env(safe-area-inset-bottom));}#hint{font-size:11px;margin-bottom:8px;}#action{min-height:48px;font-size:18px;}}
+</style>
+</head>
+<body>
+<main id="game" aria-label="サッカーボールねこ">
+  <canvas id="stage" tabindex="0" role="button" aria-label="しっぽを伸ばし、ボールを輪に合わせて離す" aria-describedby="hint goal">ボールを輪に合わせて、はなす。長押しやSpaceキーでも遊べます。</canvas>
+  <header><h1>サッカーボールねこ</h1>
+    <div id="scoreboard"><span id="count">0</span><span id="unit">回つづいた</span>
+      <div id="meta"><p id="goal">最高 0 ・ まずは 3 回（あと 3）</p>
+        <button id="words" aria-label="あつめたことば 0 個。押すと、ねこが言います">ことば 0/10</button></div>
+    </div>
+  </header>
+  <button id="snd" aria-label="音をつける" aria-pressed="false">音なし</button>
+  <button id="gear" aria-controls="panel" aria-expanded="false" hidden>調整</button>
+  <p id="status" role="status" aria-live="polite">原画をひらいています。</p>
+  <div id="controls"><p id="hint">長押しでのばす。輪の中ではなす。<br>しっぽを上にドラッグしても遊べます。</p><button id="action" aria-label="押してしっぽを伸ばす。ボールが輪に入ったら離す" aria-describedby="hint" disabled>おして、のばす</button></div>
+  <section id="panel" role="dialog" aria-modal="true" aria-labelledby="panel-title" hidden>
+    <h2 id="panel-title">しっぽの手触り</h2>
+    <div class="row"><label for="p_spring">戻る強さ</label><input id="p_spring" type="range" min="60" max="180" step="5"><output id="v_spring"></output></div>
+    <div class="row"><label for="p_damping">余韻の減衰</label><input id="p_damping" type="range" min="3" max="12" step="0.2"><output id="v_damping"></output></div>
+    <div class="row"><label for="p_reach">伸びる距離</label><input id="p_reach" type="range" min="0.07" max="0.18" step="0.01"><output id="v_reach"></output></div>
+    <div class="buttons"><button id="reset">初期値に戻す</button><button id="close">とじる</button></div>
+  </section>
+</main>
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const cv = $('stage'), ctx = cv.getContext('2d'), game = $('game');
+const action = $('action'), status = $('status'), snd = $('snd'), panel = $('panel'), gear = $('gear');
+const clamp = (n,a,b) => Math.max(a,Math.min(b,n));
+const smooth = t => { t=clamp(t,0,1); return t*t*(3-2*t); };
+const query = new URLSearchParams(location.search);
+const tuning = query.get('tune') === '1';
+const DEFAULTS = {spring:110,damping:5.2,reach:.16};
+const P = {...DEFAULTS};
+const LIMITS = {spring:[60,180],damping:[3,12],reach:[.07,.18]};
+// 高さと気分の乱数。?seed=数値 で固定でき、検証を同じ並びで再現できる。
+let rngState = (() => {
+  const given = Number(query.get('seed'));
+  return (query.get('seed')!==null && Number.isFinite(given) ? given : Math.random()*4294967296) >>> 0;
+})();
+function rnd(){
+  rngState = (rngState + 0x6D2B79F5) | 0;
+  let t = Math.imul(rngState ^ rngState>>>15, rngState | 1);
+  t ^= t + Math.imul(t ^ t>>>7, t | 61);
+  return ((t ^ t>>>14) >>> 0) / 4294967296;
+}
+const TUNE_KEY = 'sbn_tail_tune_v4';
+// v3までの物理設定・記録は読まず、消さない。原画の大きさ・線幅を変える設定は設けない。
+if (tuning) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TUNE_KEY) || 'null');
+    for (const key of Object.keys(P)) if (Number.isFinite(saved?.[key])) P[key]=clamp(saved[key],...LIMITS[key]);
+  } catch (_) {}
+}
+
+// 原画の実測値。猫本体（しっぽ＋球まで）と、炎・周囲の描き込みを分ける。
+const CAT = {w:617,h:809,rootX:604,rootY:340};
+const TAIL = {w:568,h:841,rootX:4,rootY:325,ballX:232,ballY:316,ballRadius:73};
+// しっぽの立ち上がり部分だけを伸ばす（v7）。u=芯の向き（根元の断面の中点→弧の始まりの断面の中点）。
+// 伸びる帯は x<160 だけ。境界x=160の左右4pxにあるインクは全て帯の先（剛体側）にあり、
+// edge はその外接箱の角（xが最小・yが最大）。帯の長さはここから3px手前までにする。
+const FLEX = {ux:.519,uy:-.855,x:160,edge:[156,201],gap:3};
+const COMBINED = {w:1168,h:856};
+const images = {};
+const layers = {catTail:null,flame:null};
+let ready=false, failed=false, W=0,H=0,DPR=1,s=1;
+const cat={x:0,y:0}, root={x:0,y:0};
+const tail={x:0,y:0,vx:0,vy:0};
+let grab=null;
+const BEST_KEY='sbn_aim_best_v1';
+let best=0;
+try {const n=Number(localStorage.getItem(BEST_KEY));if(Number.isSafeInteger(n)&&n>=0)best=Math.min(n,99999);} catch(_) {}
+const round={combo:0,achieved:0,turn:0,height:.52,phase:0,recovery:0,success:false,perfect:false,flash:0,mark:null,
+  mood:'normal',stretch:1.25,perfectRun:0};
+// 最初の3回だけv5と同じ高さ。初見の導入は変えない。
+const FIRST_HEIGHTS=[.52,.86,.30];
+// 現在のコンボで段階が変わる。失敗してコンボ0へ戻れば、やさしい段階へ自然に戻る（罰ではなく手加減）。
+const TIERS=[{sway:0,rate:1.7,tol:1,moods:false},{sway:.018,rate:1.7,tol:1,moods:false},
+  {sway:.018,rate:1.7,tol:1,moods:true},{sway:.030,rate:2.2,tol:1,moods:true}];
+const tierOf=combo=>combo>=10?3:combo>=5?2:combo>=3?1:0;
+// 気分は輪が出た時点で決まり、押す前に必ず予告する。ドラッグでは伸びる速さに効かない。
+const MOODS={slow:{stretch:1.70,omen:'のび〜…',cue:'ゆっくり'},normal:{stretch:1.25,omen:'',cue:''},
+  fast:{stretch:.95,omen:'しゅっ！',cue:'はやい'}};
+let lastMood='normal',moodRun=0,lastTier=0;
+const WORD_KEY='sbn_words_v1';
+const WORDS=['んにゃ。','にゃふ。','息、ぴったり。','のってきた。','きょうは、いい日。',
+  'しっぽ、じまん。','…すき。','みてた？','はやいの、すき。','おしい。でも、たのしい。'];
+const owned=new Set();
+try {
+  const saved=JSON.parse(localStorage.getItem(WORD_KEY)||'null');
+  if(Array.isArray(saved))for(const v of saved)if(Number.isInteger(v)&&v>=1&&v<=WORDS.length)owned.add(v);
+} catch(_) {}
+let wordQueue=[];
+let elapsed=0,bobX=0,bobY=0,idleY=0,reply='',replyTime=0,omen='',statusTime=0;
+let popTime=0,popPeak=0,hintAway=false;
+const POP=.28;
+let last=performance.now(),acc=0,paused=false;
+const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+let reducedMotion = motion.matches;
+motion.addEventListener?.('change',e=>{reducedMotion=e.matches;});
+const FIXED=1/240;
+
+function layout(){
+  const oldH=H,oldW=W;
+  W=game.clientWidth; H=game.clientHeight;
+  DPR=Math.min(window.devicePixelRatio || 1,2.5);
+  cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  s=Math.min(W*.86/COMBINED.w,H*.40/COMBINED.h);
+  cat.x=(W-COMBINED.w*s)/2;
+  cat.y=H*.57-COMBINED.h*s/2;
+  root.x=cat.x+CAT.rootX*s; root.y=cat.y+CAT.rootY*s;
+  if (oldH>0 && oldW>0) {
+    tail.x*=W/oldW; tail.vx*=W/oldW;
+    tail.y*=H/oldH; tail.vy*=H/oldH;
+  }
+  boundTail();
+  round.mark=null;round.flash=0;
+}
+function boundTail(){
+  const x=clamp(tail.x,-W*.025,W*.05),y=clamp(tail.y,-H*P.reach,H*.07);
+  if (x!==tail.x) tail.vx=0;
+  if (y!==tail.y) tail.vy=0;
+  tail.x=x; tail.y=y;
+}
+function announce(text,seconds=1.5){
+  status.textContent=text; statusTime=seconds;
+}
+function setPressed(pressed){
+  action.dataset.pressed=String(pressed);
+}
+function updateScore(pulse){
+  const count=$('count');
+  count.textContent=String(round.combo);
+  if(pulse&&!reducedMotion){count.classList?.remove('pulse');void count.offsetWidth;count.classList?.add('pulse');}
+  const goal=round.achieved<3?3:round.achieved<5?5:round.achieved<10?10:Math.floor(round.achieved/5)*5+5;
+  $('goal').textContent='最高 '+best+' ・ '+(round.achieved<3?'まずは ':'次は ')+goal+' 回（あと '+Math.max(0,goal-round.combo)+'）';
+}
+function updateWords(){
+  const w=$('words');
+  w.textContent='ことば '+owned.size+'/'+WORDS.length;
+  w.setAttribute('aria-label','あつめたことば '+owned.size+' 個。押すと、ねこが言います');
+}
+function target(){
+  // 輪の高さだけが変わる。ボタンでも全ての輪へ届き、横方向の精密操作は要求しない。
+  const tier=TIERS[tierOf(round.combo)],travel=H*P.reach;
+  const tolerance=Math.min(Math.max(10,H*.018),travel*.18)*tier.tol;
+  // 呼吸(.002)＋しっぽの待機ゆらぎ(.0025)＋その段階の輪のゆらぎを含めても、
+  // 静止位置／最大伸長では成功域に入らない余白を取る。
+  const margin=Math.min(travel*.45,tolerance+H*(tier.sway+.0045)+2);
+  const lift=margin+(travel-2*margin)*round.height;
+  const move=tier.sway&&!reducedMotion?Math.sin(round.phase)*H*tier.sway:0;
+  return {x:root.x+(TAIL.ballX-TAIL.rootX)*s,
+    y:root.y+(TAIL.ballY-TAIL.rootY)*s-lift+move,
+    radius:TAIL.ballRadius*s+tolerance};
+}
+function nextHeight(turn){
+  if(turn<FIRST_HEIGHTS.length)return FIRST_HEIGHTS[turn];
+  // .22〜.90のうち、直前との差が可動域の25%以上ある側からだけ選ぶ。同じ押し方の繰り返しにしない。
+  const low=Math.max(0,round.height-.25-.22),high=Math.max(0,.90-(round.height+.25));
+  const u=rnd()*(low+high);
+  return u<low?.22+u:round.height+.25+(u-low);
+}
+function pickMood(){
+  const tier=tierOf(round.combo);
+  let mood='normal';
+  if(TIERS[tier].moods){
+    if(lastTier<2)mood='slow'; // 新しい要素はやさしい側から見せる
+    else{
+      const pool=['slow','normal','fast'];
+      mood=pool[Math.min(2,Math.floor(rnd()*3))];
+      if(moodRun>=2&&mood===lastMood){ // 同じ気分を3回続けない
+        const rest=pool.filter(m=>m!==lastMood);
+        mood=rest[Math.min(rest.length-1,Math.floor(rnd()*rest.length))];
+      }
+    }
+  }
+  moodRun=mood===lastMood?moodRun+1:1;lastMood=mood;lastTier=tier;
+  round.mood=mood;round.stretch=MOODS[mood].stretch;omen=MOODS[mood].omen;
+}
+function aim(){
+  const t=target(),b=tailPoint(TAIL.ballX,TAIL.ballY);
+  const tolerance=t.radius-TAIL.ballRadius*s;
+  return {t,b,dx:b.x-t.x,dy:b.y-t.y,distance:Math.hypot(b.x-t.x,b.y-t.y),tolerance};
+}
+function updateAction(){
+  const a=aim(),inside=a.distance<=a.tolerance,assistive=grab?.id==='assistive';
+  const label=round.recovery>0?'もどり中…':!grab?'おして、のばす':inside?(assistive?'いま、押す！':'いま、はなす！'):a.dy < -a.tolerance?'通りすぎた…':'輪に合わせて…';
+  if(action.textContent!==label)action.textContent=label;
+  const aria=assistive?'伸ばしています。もう一度押すとはなします':'押してしっぽを伸ばす。ボールが輪に入ったら離す';
+  if(action.getAttribute('aria-label')!==aria)action.setAttribute('aria-label',aria);
+}
+function beginInput(id,x,y,source){
+  if (!ready || paused || grab) return false;
+  grab={id,startX:x,startY:y,startTailX:tail.x,startTailY:tail.y,time:0,dragged:false,source,waiting:round.recovery>0};
+  if(grab.waiting){setPressed(true);return true;}
+  tail.vx=tail.vy=0;
+  // 指を置いたフレームから少しだけ持ち上げる。長押しの判定待ちは入れない。
+  tail.y=clamp(tail.y-H*.008,-H*P.reach,H*.07);
+  reply=''; replyTime=0; omen=''; wordQueue=[]; status.textContent=''; statusTime=0;
+  setPressed(true);
+  updateAction();
+  return true;
+}
+function moveInput(id,x,y){
+  if (!grab || grab.id!==id || grab.source!=='canvas') return;
+  if(grab.waiting){grab.startX=x;grab.startY=y;return;}
+  const dx=x-grab.startX,dy=y-grab.startY;
+  if (!grab.dragged && Math.hypot(dx,dy)>5) {
+    // 長押しで伸びた現在地を引き継ぐ。押し始めの高さへ飛ばさない。
+    grab.dragged=true;grab.startTailX=tail.x;grab.startTailY=tail.y;
+  }
+  if (grab.dragged) {
+    tail.x=grab.startTailX+dx; tail.y=grab.startTailY+dy;
+    boundTail();
+  }
+}
+function endInput(id,cancelled=false){
+  if (!grab || grab.id!==id) return false;
+  const wasWaiting=grab.waiting;
+  grab=null;setPressed(false);
+  // 無失点でやめた時は、その回の気分の予告を出し直す。
+  if(cancelled||wasWaiting){reply='';replyTime=0;omen=MOODS[round.mood].omen;updateAction();return true;}
+  // 離した瞬間の、描画と同じ球・輪で判定。短押し補正や隠れた加点条件はない。
+  const a=aim(),hit=a.distance<=a.tolerance,perfect=a.distance<=a.tolerance*.4;
+  const mood=round.mood,before=round.combo;
+  round.success=hit;round.perfect=hit&&perfect;round.flash=1;round.mark={...a.t};round.recovery=.30;
+  omen='';
+  if(hit){
+    round.combo++;round.turn++;round.perfectRun=perfect?round.perfectRun+1:0;
+    const milestone=[3,5,10].includes(round.combo)||round.combo>10&&round.combo%5===0;
+    round.achieved=Math.max(round.achieved,round.combo);
+    if(round.combo>best){best=round.combo;try{localStorage.setItem(BEST_KEY,String(best));}catch(_) {}}
+    // 判定は上で終わっている。跳ねはここから始まるので結果へ影響しない。
+    if(!reducedMotion){popTime=POP;popPeak=milestone?12:perfect?9:5;}
+    const word=unlock([1,perfect&&2,round.combo===3&&3,round.combo===5&&4,round.combo===10&&5,
+      round.combo===15&&6,round.combo===20&&7,round.perfectRun>=3&&8,mood==='fast'&&9]);
+    if(word){reply=WORDS[word-1];replyTime=2.2;announce('あたらしいことば！　'+round.combo+' 回つづいた',0);}
+    else{
+      reply=milestone?'息、ぴったり。':perfect?'にゃふ。':'んにゃ。';replyTime=milestone?2:1.2;
+      announce(milestone?(round.combo===3?'3 回できた！　次から輪がゆらゆら。':round.combo===5?'5 回できた！　ここからは、ねこの気分で速さが変わる。':round.combo===10?'10 回！　輪のゆれが大きくなる。':round.combo+' 回できた！　ねこも、ごきげん。'):perfect?'ぴったり！　'+round.combo+' 回つづいた':'入った！　'+round.combo+' 回つづいた',0);
+    }
+    chime(round.combo,perfect,milestone);
+    if(!hintAway){hintAway=true;$('hint').classList?.add('away');}
+  }else{
+    round.combo=0;round.perfectRun=0;
+    const word=unlock([before>=5&&10]);
+    reply=word?WORDS[word-1]:'もっかい。';replyTime=word?2.2:1.2;
+    const why=Math.abs(a.dx)>a.tolerance?'横にずれた。まっすぐ上へ。':a.dy>0?'少し低かった。もう少し長く。':'少し高かった。もう少し早く。';
+    announce((word?'あたらしいことば！　':'')+why+'　もう一回。',0);
+    beep(208,.12);
+  }
+  updateScore(hit);updateAction();
+  return true;
+}
+// 条件を満たした中で、まだ持っていない最初のことばを1つだけ返す。
+function unlock(conditions){
+  for(const id of conditions)if(id&&!owned.has(id)){
+    owned.add(id);
+    try{localStorage.setItem(WORD_KEY,JSON.stringify([...owned].sort((x,y)=>x-y)));}catch(_) {}
+    updateWords();return id;
+  }
+  return 0;
+}
+function cancelInput(){ if (grab) endInput(grab.id,true); }
+function step(dt){
+  elapsed+=dt;
+  if(round.recovery>0){
+    round.recovery=Math.max(0,round.recovery-dt);
+    if(round.recovery===0){
+      if(round.success)round.height=nextHeight(round.turn);
+      round.phase=round.turn*1.7;pickMood();
+      if(grab){grab.waiting=false;grab.startTailX=tail.x;grab.startTailY=tail.y;grab.time=0;tail.vx=tail.vy=0;}
+    }
+  }
+  if(round.recovery===0)round.phase+=dt*TIERS[tierOf(round.combo)].rate;
+  round.flash=Math.max(0,round.flash-dt);
+  if (grab&&!grab.waiting) {
+    grab.time+=dt;
+    if (!grab.dragged) {
+      // 伸びる速さはその回の気分で決まる。ドラッグは指へ直接ついてくるので効かない。
+      const t=smooth(grab.time/round.stretch);
+      tail.y=Math.min(grab.startTailY-H*.008,grab.startTailY+(-H*P.reach-grab.startTailY)*t);
+      boundTail();
+    }
+    if (grab.time>.35 && !reply) { reply='んー。';replyTime=.8; }
+  } else {
+    const damping=reducedMotion ? Math.max(13,P.damping) : P.damping;
+    tail.vx+=(-P.spring*.75*tail.x-damping*1.1*tail.vx)*dt;
+    tail.vy+=(-P.spring*tail.y-damping*tail.vy)*dt;
+    tail.x+=tail.vx*dt; tail.y+=tail.vy*dt;
+    boundTail();
+  }
+  if (replyTime>0) { replyTime-=dt; if (replyTime<=0) reply=''; }
+  if (!reply && wordQueue.length) { reply=wordQueue.shift();replyTime=1.3; }
+  if (statusTime>0) { statusTime-=dt; if (statusTime<=0) status.textContent=''; }
+  if (popTime>0) popTime=Math.max(0,popTime-dt);
+  // 成功の「ぴょこん」。bobYへ足すので、猫としっぽの根元がずれない。炎には入らない。
+  const pop=popTime>0?popPeak*Math.sin(Math.PI*(1-popTime/POP)):0;
+  bobY=(reducedMotion?0:Math.sin(elapsed*1.4)*H*.002)-pop;
+  bobX=reducedMotion?0:Math.sin(elapsed*.8)*W*.002;
+  idleY=reducedMotion?0:Math.sin(elapsed*1.7)*H*.0025;
+  updateAction();
+}
+
+// これは絵を描くパスではなく、原画内の「猫のしっぽ＋球」の表示範囲。
+// 元の輪郭から余白を取る。線の太さや濃さを作り直さず、元画像の画素だけを振り分ける。
+function catTailRegion(c){
+  c.beginPath();
+  c.moveTo(-2,313);
+  const points=[[-2,87],[232,87],[256,86],[271,89],[283,103],[296,121],
+    [310,134],[325,151],[333,176],[333,199],[327,220],[316,247],[300,274],
+    [282,292],[291,301],[290,325],[282,348],[272,366],[249,387],[229,392],
+    [212,384],[197,369],[184,353],[174,330],[171,309],[175,294],[184,276],
+    [193,263],[200,247],[217,239],[226,239],[240,244],[250,250],[266,246],
+    [284,234],[296,220],[300,207],[300,188],[295,170],[285,162],[270,159],
+    [239,158],[218,162],[200,170],[186,183],[168,197],[150,207],[132,219],
+    [115,232],[101,247],[87,265],[78,280],[79,301],[71,323],[61,343],
+    [51,364],[43,389],[38,412],[36,441],[37,482],[32,530],[25,571],
+    [21,601],[17,630],[0,641]];
+  for (const [x,y] of points) c.lineTo(x,y);
+  c.closePath();
+}
+function buildArtLayers(){
+  // 読込時に一度だけ分離。原画のピクセルは読み戻さない（file://でも描画可能）。
+  const mask=document.createElement('canvas');mask.width=TAIL.w;mask.height=TAIL.h;
+  const m=mask.getContext('2d');catTailRegion(m);m.fill();
+  // 自前の領域マスクだけを二値化。各画素を片方へ丸ごと渡し、原画の半透明線を薄めない。
+  const maskPixels=m.getImageData(0,0,TAIL.w,TAIL.h);
+  for (let i=3;i<maskPixels.data.length;i+=4) maskPixels.data[i]=maskPixels.data[i]>=128?255:0;
+  m.putImageData(maskPixels,0,0);
+  for (const [name,operation] of [['catTail','destination-in'],['flame','destination-out']]) {
+    const canvas=document.createElement('canvas');canvas.width=TAIL.w;canvas.height=TAIL.h;
+    const c=canvas.getContext('2d');c.drawImage(images.tail,0,0);
+    c.globalCompositeOperation=operation;c.drawImage(mask,0,0);
+    c.globalCompositeOperation='source-over';layers[name]=canvas;
+  }
+}
+
+// 猫のしっぽ＋球だけを伸ばす。炎の画素はここへ入れない。
+// 変形量の重みを芯の向きの位置で決める。芯に直交する断面は同じだけ動くので、二本の輪郭の間隔と線の太さが保たれる。
+// 弧とボールは剛体（重み1）、根元より手前は動かない（重み0）。
+const STRIPS=36;
+function bend(){
+  const dx=tail.x,dy=tail.y+idleY;
+  // 芯に沿って押し縮める向き（下向き）では、帯の向きを動きと直交する側（v6の縦帯）へ回す。
+  // 芯の向きのまま縮めると、帯が裏返って絵が折り重なるため。向きは変位に対して連続に変わる。
+  const a=clamp(-(FLEX.ux*dx+FLEX.uy*dy)/(s*45),0,1);
+  let gx=(1-a)*FLEX.ux+a,gy=(1-a)*FLEX.uy;
+  const n=Math.hypot(gx,gy);gx/=n;gy/=n;
+  return {dx,dy,gx,gy,len:gx*(FLEX.edge[0]-TAIL.rootX)+gy*(FLEX.edge[1]-TAIL.rootY)-FLEX.gap};
+}
+function tailWeight(b,x,y){
+  const t=b.gx*(x-TAIL.rootX)+b.gy*(y-TAIL.rootY);
+  return t<=0?0:x>=FLEX.x?1:smooth(t/b.len);
+}
+function tailPoint(x,y){
+  const b=bend(),weight=tailWeight(b,x,y);
+  return {x:root.x+bobX+(x-TAIL.rootX)*s+b.dx*weight,
+          y:root.y+bobY+(y-TAIL.rootY)*s+b.dy*weight};
+}
+// 芯に直交する帯（芯の向きの位置 t0〜t1）を時計回りで足す。rect()と同じ向きなので、重ねると和集合になる。
+function flexBand(b,t0,t1){
+  const M=4000,nx=-b.gy,ny=b.gx;
+  [[t0,-M],[t1,-M],[t1,M],[t0,M]].forEach(([t,m],i)=>{
+    const x=TAIL.rootX+b.gx*t+nx*m,y=TAIL.rootY+b.gy*t+ny*m;
+    if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+  });
+  ctx.closePath();
+}
+function drawTail(){
+  const b=bend(),ox=root.x+bobX-TAIL.rootX*s,oy=root.y+bobY-TAIL.rootY*s,M=4000;
+  // 変位0なら全ての部分が同じ平行移動なので、分けずに原画を1回で描く。
+  if(!b.dx&&!b.dy){ctx.drawImage(layers.catTail,ox,oy,TAIL.w*s,TAIL.h*s);return;}
+  // 重み w0+k(t-t0) の部分を、原画座標のクリップ内だけ描く。k=0は平行移動だけ。
+  const part=(w0,k,t0,clip)=>{
+    const q=w0-k*(b.gx*TAIL.rootX+b.gy*TAIL.rootY+t0);
+    ctx.save();
+    ctx.transform(s+b.dx*k*b.gx,b.dy*k*b.gx,b.dx*k*b.gy,s+b.dy*k*b.gy,ox+b.dx*q,oy+b.dy*q);
+    clip();
+    ctx.drawImage(layers.catTail,0,0);
+    ctx.restore();
+  };
+  // 0.4原画pxずつ重ね、帯の継ぎ目のすき間を防ぐ（表示では0.1px程度）。
+  part(0,0,0,()=>{ctx.beginPath();flexBand(b,-M,.4);ctx.clip();});
+  part(1,0,0,()=>{ctx.beginPath();flexBand(b,b.len,M);ctx.rect(FLEX.x,-M,M,3*M);ctx.clip();});
+  for (let i=0;i<STRIPS;i++) {
+    const t0=b.len*i/STRIPS,t1=b.len*(i+1)/STRIPS,w0=smooth(t0/b.len);
+    part(w0,(smooth(t1/b.len)-w0)/(t1-t0),t0,()=>{
+      ctx.beginPath();ctx.rect(-M,-M,FLEX.x+M,3*M);ctx.clip();
+      ctx.beginPath();flexBand(b,t0,t1+.4);ctx.clip();
+    });
+  }
+}
+function drawFlame(){
+  // 炎は元の足元を基準にゆらぐ。猫のbob／しっぽの変位を一切引き継がない。
+  const phase=elapsed*1.65;
+  const sway=reducedMotion?0:Math.sin(phase)*.008;
+  const breath=reducedMotion?1:1+Math.sin(phase*.83)*.012;
+  const pivot={x:225,y:790};
+  ctx.save();
+  ctx.translate(root.x+(pivot.x-TAIL.rootX)*s,root.y+(pivot.y-TAIL.rootY)*s);
+  ctx.rotate(sway);ctx.scale(1,breath);
+  ctx.drawImage(layers.flame,-pivot.x*s,-pivot.y*s,TAIL.w*s,TAIL.h*s);
+  ctx.restore();
+}
+function drawCat(){ ctx.drawImage(images.cat,cat.x+bobX,cat.y+bobY,CAT.w*s,CAT.h*s); }
+function drawPaper(){
+  ctx.fillStyle='#fcfaf4'; ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle='rgba(45,42,51,.045)'; ctx.lineWidth=1;
+  ctx.beginPath();
+  const gap=Math.max(28,H*.046);
+  for (let y=gap;y<H;y+=gap) {ctx.moveTo(0,y+.5);ctx.lineTo(W,y+.5);}
+  ctx.stroke();
+}
+const FONT='"Hiragino Maru Gothic ProN","Hiragino Sans",sans-serif';
+function drawTarget(){
+  if(round.recovery>0)return;
+  const a=aim(),inside=!!grab&&a.distance<=a.tolerance;
+  ctx.save();ctx.strokeStyle='#b86243';ctx.lineWidth=inside?2.8:1.8;
+  ctx.fillStyle=inside?'rgba(184,98,67,.12)':'rgba(184,98,67,.035)';
+  ctx.beginPath();ctx.arc(a.t.x,a.t.y,a.t.radius,0,Math.PI*2);ctx.fill();ctx.stroke();
+  // 気分は押す前に読める。輪の横の案内にも添える。
+  const cue=MOODS[round.mood].cue;
+  ctx.fillStyle='#9b4f34';ctx.font='12px '+FONT;ctx.textAlign='left';ctx.textBaseline='middle';
+  ctx.fillText(inside?'はなす！':'ここへ',a.t.x+a.t.radius+7,a.t.y-(cue?7:0));
+  if(cue){ctx.font='10px '+FONT;ctx.fillText(cue,a.t.x+a.t.radius+7,a.t.y+8);}
+  ctx.restore();
+}
+function drawResult(){
+  // 次の輪が出たら前の輪は残さない。常に狙う輪は一つだけにする。
+  if(round.recovery<=0||!round.mark)return;
+  const m=round.mark,fade=round.recovery/.30,t=1-fade;
+  ctx.save();ctx.globalAlpha=fade*.65;ctx.strokeStyle=round.success?'#b86243':'#746e65';
+  ctx.lineWidth=1.6;
+  if(!round.success)ctx.setLineDash([3,4]);
+  const grow=reducedMotion?0:t*12;
+  ctx.beginPath();ctx.arc(m.x,m.y,m.radius+grow,0,Math.PI*2);ctx.stroke();
+  // 成功の「ぽん」。短い放射線だけで、粒子は足さない。ぴったりは輪を二重に。
+  if(round.success){
+    if(round.perfect){ctx.beginPath();ctx.arc(m.x,m.y,Math.max(2,m.radius+grow-5),0,Math.PI*2);ctx.stroke();}
+    if(!reducedMotion){
+      const inner=m.radius+grow+3,len=7*fade;
+      ctx.beginPath();
+      for(let i=0;i<8;i++){
+        const a2=i*Math.PI/4,cx=Math.cos(a2),cy=Math.sin(a2);
+        ctx.moveTo(m.x+cx*inner,m.y+cy*inner);ctx.lineTo(m.x+cx*(inner+len),m.y+cy*(inner+len));
+      }
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+function drawReply(){
+  // 返事がない間は、次の気分の予告を出す。予告は押し始めるまで消さない。
+  const text=(reply&&replyTime>0)?reply:omen;
+  if (!text) return;
+  const fading=(reply&&replyTime>0)?replyTime:1;
+  const size=Math.max(12,Math.min(15,W*.037));
+  ctx.font=Math.round(size)+'px '+FONT;
+  const width=ctx.measureText(text).width+20;
+  const x=clamp(cat.x+CAT.w*s*.40,width/2+8,W-width/2-8),y=cat.y+bobY-20;
+  ctx.save(); ctx.globalAlpha=Math.min(1,fading*4);
+  ctx.fillStyle='#fcfaf4';ctx.strokeStyle='#746e65';ctx.lineWidth=1.2;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x-width/2,y-15,width,30,13);
+  else ctx.rect(x-width/2,y-15,width,30);
+  ctx.fill();ctx.stroke();
+  ctx.fillStyle='#2d2a33';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(text,x,y+1);ctx.restore();
+}
+function draw(){
+  drawPaper();
+  if (ready) {drawFlame();drawTarget();drawTail();drawCat();drawResult();drawReply();}
+}
+function frame(now){
+  const dt=Math.min(Math.max((now-last)/1000,0),.1);last=now;
+  if (!paused && !document.hidden) {
+    acc+=dt;
+    let guard=0;
+    while (acc>=FIXED && guard++<30) {step(FIXED);acc-=FIXED;}
+  } else acc=0;
+  draw(); requestAnimationFrame(frame);
+}
+
+// 同じ操作を、原画へのドラッグ／ボタン長押し／キーボードで行える。
+function point(e){const r=cv.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};}
+function attachPointer(el,source){
+  el.addEventListener('pointerdown',e=>{
+    if (e.button!==0) return;
+    e.preventDefault();const p=point(e);
+    if (beginInput(e.pointerId,p.x,p.y,source)) el.setPointerCapture(e.pointerId);
+  },{passive:false});
+  el.addEventListener('pointermove',e=>{const p=point(e);moveInput(e.pointerId,p.x,p.y);});
+  el.addEventListener('pointerup',e=>{
+    e.preventDefault();const p=point(e);moveInput(e.pointerId,p.x,p.y);endInput(e.pointerId);
+  });
+  el.addEventListener('pointercancel',e=>endInput(e.pointerId,true));
+  el.addEventListener('lostpointercapture',e=>endInput(e.pointerId,true));
+}
+attachPointer(cv,'canvas'); attachPointer(action,'button');
+for (const el of [cv,action]) {
+  el.addEventListener('keydown',e=>{
+    if (e.code!=='Space' && e.code!=='Enter') {if (e.key==='Tab'||e.key==='Escape') cancelInput();return;}
+    e.preventDefault();
+    if (!e.repeat&&beginInput('keyboard',0,0,'button')) grab.key=e.code;
+  });
+  el.addEventListener('keyup',e=>{
+    if (e.code==='Space'||e.code==='Enter') {
+      e.preventDefault();if(grab?.id==='keyboard'&&grab.key===e.code)endInput('keyboard');
+    }
+  });
+  // 支援技術では1回目のactivationで伸ばし、2回目ではなす。瞬間タップだけにしない。
+  el.addEventListener('click',e=>{
+    if(e.detail!==0)return;
+    if(grab?.id==='assistive')endInput('assistive');
+    else if(!grab&&beginInput('assistive',0,0,'button'))announce('輪に入ったら、もう一度押すとはなします。',0);
+  });
+  el.addEventListener('blur',()=>{if (grab?.id==='keyboard'||grab?.id==='assistive') cancelInput();});
+}
+window.addEventListener('blur',()=>{cancelInput();});
+document.addEventListener('visibilitychange',()=>{
+  if (document.hidden) cancelInput();
+  last=performance.now();acc=0;
+});
+window.addEventListener('resize',()=>{cancelInput();layout();});
+
+// 毎回、無音から始める。音ボタンを本人が押すまでAudioContextも作らない。
+let muted=true,actx=null;
+function beep(freq,dur,delay=0){
+  if (muted) return;
+  try {
+    if (!actx) actx=new (window.AudioContext||window.webkitAudioContext)();
+    if (actx.state==='suspended') actx.resume();
+    const osc=actx.createOscillator(),gain=actx.createGain(),at=actx.currentTime+delay;
+    osc.type='sine';osc.frequency.setValueAtTime(freq,at);
+    osc.frequency.exponentialRampToValueAtTime(freq*.7,at+dur);
+    gain.gain.setValueAtTime(.0001,at);
+    gain.gain.exponentialRampToValueAtTime(.09,at+.008);
+    gain.gain.exponentialRampToValueAtTime(.0001,at+dur);
+    osc.connect(gain);gain.connect(actx.destination);osc.start(at);osc.stop(at+dur+.02);
+  } catch (_) {}
+}
+// コンボに合わせて五音音階を上がる。上限で頭打ちにして高くなり過ぎない。
+const SCALE=[523.25,587.33,659.25,783.99,880,1046.5,1174.66,1318.51,1567.98,1760];
+function chime(combo,perfect,milestone){
+  const i=clamp(combo-1,0,SCALE.length-1),base=SCALE[i];
+  if(milestone){beep(base,.07);beep(SCALE[Math.min(SCALE.length-1,i+2)],.07,.09);beep(SCALE[Math.min(SCALE.length-1,i+4)],.10,.18);return;}
+  beep(base,.065);
+  if(perfect)beep(SCALE[Math.min(SCALE.length-1,i+3)],.05,.07);
+}
+snd.addEventListener('click',()=>{
+  muted=!muted;snd.textContent=muted?'音なし':'音あり';
+  snd.setAttribute('aria-pressed',String(!muted));snd.setAttribute('aria-label',muted?'音をつける':'音を消す');
+  if (muted && actx) actx.suspend();
+});
+
+function syncTuning(){
+  for (const key of Object.keys(P)) { $('p_'+key).value=P[key];$('v_'+key).textContent=String(P[key]); }
+}
+function setPanel(open){
+  if (!tuning) return;
+  cancelInput();paused=open;acc=0;last=performance.now();
+  panel.hidden=!open;gear.setAttribute('aria-expanded',String(open));
+  cv.tabIndex=open?-1:0;action.disabled=open||!ready;snd.disabled=open;gear.disabled=open;
+  (open?$('p_spring'):gear).focus();
+}
+gear.hidden=!tuning;
+gear.addEventListener('click',()=>setPanel(true));
+$('close').addEventListener('click',()=>setPanel(false));
+panel.addEventListener('keydown',e=>{
+  if (e.key==='Escape') {e.preventDefault();setPanel(false);}
+  if (e.key==='Tab') {
+    const first=$('p_spring'),lastButton=$('close');
+    if (e.shiftKey && document.activeElement===first) {e.preventDefault();lastButton.focus();}
+    else if (!e.shiftKey && document.activeElement===lastButton) {e.preventDefault();first.focus();}
+  }
+});
+for (const key of Object.keys(P)) $('p_'+key).addEventListener('input',e=>{
+  const value=Number(e.target.value); if (!Number.isFinite(value)||!tuning) return;
+  P[key]=clamp(value,...LIMITS[key]);boundTail();syncTuning();
+  try {localStorage.setItem(TUNE_KEY,JSON.stringify(P));} catch (_) {}
+});
+$('reset').addEventListener('click',()=>{
+  Object.assign(P,DEFAULTS);tail.x=tail.y=tail.vx=tail.vy=0;reply='';syncTuning();
+  try {localStorage.removeItem(TUNE_KEY);} catch (_) {}
+});
+// 集めたことばを、猫が1つずつ順に言う。一覧画面やカードは作らない。
+$('words').addEventListener('click',()=>{
+  const list=[...owned].sort((a,b)=>a-b);
+  if(!list.length){announce('ことばは、遊んでいると増えます。',2.2);return;}
+  wordQueue=list.map(id=>WORDS[id-1]);reply='';replyTime=0;
+});
+syncTuning();layout();updateScore();updateWords();pickMood();
+let loaded=0;
+for (const [name,src] of Object.entries({cat:'assets/cat_body.png',tail:'assets/tail_ball.png'})) {
+  const image=new Image();
+  image.onload=()=>{
+    images[name]=image;loaded++;
+    if (loaded===2 && !failed) {buildArtLayers();ready=true;action.disabled=paused;status.textContent='外しても、すぐ次の一回。';statusTime=0;}
+  };
+  image.onerror=()=>{failed=true;ready=false;action.disabled=true;status.textContent='原画を開けません。再読み込みしてください。';statusTime=0;};
+  image.src=src;
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
